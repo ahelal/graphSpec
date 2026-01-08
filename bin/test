@@ -1,0 +1,46 @@
+#!/bin/bash
+# Quick test script for graphSpec
+
+set -e
+
+echo "🧪 graphSpec Test Runner"
+echo "======================="
+echo ""
+echo "💻 Running on local machine"
+echo ""
+
+# Check Azure CLI
+if ! command -v az &> /dev/null; then
+    echo "❌ Azure CLI not found. Please install: https://aka.ms/azure-cli"
+    exit 1
+fi
+
+# Check authentication
+echo "🔍 Checking Azure authentication..."
+if az account show > /dev/null 2>&1; then
+    echo "✓ Authenticated to Azure"
+    az account show --query "{Name:name, ID:id}" -o table
+else
+    echo "❌ Not authenticated. Please run: az login"
+    exit 1
+fi
+
+echo ""
+echo "🚀 Running tests..."
+echo ""
+
+# Run the tests
+if [ $# -eq 0 ]; then
+    # No arguments, run all tests
+    if [ -d "spec" ]; then
+        rspec spec/
+    elif [ -f "example_spec.rb" ]; then
+        rspec example_spec.rb
+    else
+        echo "❌ No spec directory or test files found"
+        exit 1
+    fi
+else
+    # Run specific test file
+    rspec "$@"
+fi

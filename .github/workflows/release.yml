@@ -1,0 +1,109 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+            arch: x86_64
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+          - os: windows-latest
+            platform: windows
+            arch: x86_64
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.2'
+          bundler-cache: true
+
+      - name: Install Tebako
+        run: gem install tebako
+
+      - name: Get version
+        id: version
+        run: |
+          VERSION=$(ruby -r ./lib/graph_spec/version.rb -e "puts GraphSpec::VERSION")
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+        shell: bash
+
+      - name: Build binary (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          mkdir -p dist
+          tebako press \
+            --root=. \
+            --entry-point=bin/graph_spec \
+            --output="dist/graph_spec-${{ steps.version.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}" \
+            --Ruby=3.2.2
+
+      - name: Build binary (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          mkdir -p dist
+          tebako press `
+            --root=. `
+            --entry-point=bin/graph_spec `
+            --output="dist/graph_spec-${{ steps.version.outputs.version }}-${{ matrix.platform }}-${{ matrix.arch }}.exe" `
+            --Ruby=3.2.2
+        shell: pwsh
+
+      - name: Test binary (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          chmod +x dist/graph_spec-*
+          ./dist/graph_spec-* --version
+
+      - name: Test binary (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          dist/graph_spec-*.exe --version
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: graph_spec-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/*
+
+  release:
+    name: Create Release
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: artifacts/**/*
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

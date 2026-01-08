@@ -1,0 +1,187 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require_relative '../lib/graph_spec'
+
+# CLI for graphSpec
+class GraphSpecCLI
+  def self.run(args = ARGV)
+    if args.empty? || args.include?('--help') || args.include?('-h')
+      show_help
+      exit 0
+    end
+
+    case args[0]
+    when 'version', '--version', '-v'
+      puts "graphSpec version #{GraphSpec::VERSION}"
+    when 'init'
+      initialize_project(args[1])
+    when 'test', 'spec'
+      run_tests(args[1..-1])
+    when 'check'
+      check_prerequisites
+    else
+      # Default: treat arguments as RSpec arguments
+      run_tests(args)
+    end
+  end
+
+  def self.show_help
+    puts <<~HELP
+      graphSpec - BDD-style testing framework for Azure Resource Graph
+
+      Usage:
+        graph_spec [command] [options]
+
+      Commands:
+        test [FILE]         Run tests (default: spec/ directory)
+        init [DIR]          Initialize a new graphSpec project
+        check               Check prerequisites (Azure CLI, authentication)
+        version             Show version
+        help                Show this help
+
+      Examples:
+        graph_spec test                    # Run all tests in spec/
+        graph_spec test spec/network_spec.rb  # Run specific test
+        graph_spec init my-project         # Create new project
+        graph_spec check                   # Verify setup
+
+      For more information, visit: https://github.com/ahelal/graphSpec
+    HELP
+  end
+
+  def self.check_prerequisites
+    puts "🔍 Checking graphSpec prerequisites...\n\n"
+    
+    # Check Azure CLI
+    if system('which az > /dev/null 2>&1')
+      version = `az version --query '"azure-cli"' -o tsv 2>/dev/null`.strip
+      puts "✅ Azure CLI: #{version}"
+    else
+      puts "❌ Azure CLI not found"
+      puts "   Install from: https://aka.ms/azure-cli"
+      exit 1
+    end
+
+    # Check authentication
+    if system('az account show > /dev/null 2>&1')
+      account = `az account show --query "{Name:name, ID:id}" -o json 2>/dev/null`
+      require 'json'
+      info = JSON.parse(account)
+      puts "✅ Azure Authentication: #{info['Name']}"
+    else
+      puts "❌ Not authenticated to Azure"
+      puts "   Run: az login"
+      exit 1
+    end
+
+    puts "\n✨ All prerequisites met!"
+  end
+
+  def self.initialize_project(dir = nil)
+    dir ||= 'graphspec-project'
+    
+    if Dir.exist?(dir)
+      puts "❌ Directory '#{dir}' already exists"
+      exit 1
+    end
+
+    puts "📦 Initializing graphSpec project in '#{dir}'..."
+    
+    Dir.mkdir(dir)
+    Dir.mkdir("#{dir}/spec")
+    
+    # Create spec_helper.rb
+    File.write("#{dir}/spec/spec_helper.rb", <<~RUBY)
+      require 'graph_spec'
+
+      # RSpec configuration
+      RSpec.configure do |config|
+        config.formatter = :documentation
+        config.color = true
+      end
+    RUBY
+
+    # Create example spec
+    File.write("#{dir}/spec/example_spec.rb", <<~RUBY)
+      require_relative 'spec_helper'
+
+      # Example: Test a resource group
+      describe azure_resource_group(name: 'my-resource-group') do
+        it { should exist }
+        it { should be_in_region('eastus') }
+        it { should have_tag('Environment').with_value('Production') }
+      end
+
+      # Example: Test storage account
+      describe azure_storage_account(name: 'mystorageaccount') do
+        it { should exist }
+        it { should have_https_only }
+        it { should have_blob_encryption }
+      end
+    RUBY
+
+    # Create .gitignore
+    File.write("#{dir}/.gitignore", <<~GITIGNORE)
+      .env
+      .DS_Store
+      *.log
+    GITIGNORE
+
+    # Create README
+    File.write("#{dir}/README.md", <<~README)
+      # GraphSpec Project
+
+      Azure infrastructure testing with graphSpec.
+
+      ## Setup
+
+      1. Login to Azure:
+         ```bash
+         az login
+         ```
+
+      2. Run tests:
+         ```bash
+         graph_spec test
+         ```
+
+      ## Writing Tests
+
+      Edit files in the `spec/` directory. See `spec/example_spec.rb` for examples.
+
+      For more information: https://github.com/ahelal/graphSpec
+    README
+
+    puts "✅ Project created successfully!"
+    puts "\nNext steps:"
+    puts "  cd #{dir}"
+    puts "  az login"
+    puts "  graph_spec test"
+  end
+
+  def self.run_tests(args)
+    require 'rspec/core'
+    
+    # Default to spec directory if no args
+    args = ['spec'] if args.empty? && Dir.exist?('spec')
+    args = ['examples'] if args.empty? && Dir.exist?('examples')
+    
+    if args.empty?
+      puts "❌ No test files found. Use 'graph_spec init' to create a project."
+      exit 1
+    end
+
+    # Check prerequisites before running tests
+    unless system('az account show > /dev/null 2>&1')
+      puts "❌ Not authenticated to Azure. Please run: az login"
+      exit 1
+    end
+
+    # Run RSpec
+    RSpec::Core::Runner.run(args)
+  end
+end
+
+# Run CLI if executed directly
+GraphSpecCLI.run if __FILE__ == $PROGRAM_NAME
